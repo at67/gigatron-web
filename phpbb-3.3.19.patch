@@ -262,7 +262,24 @@
  		1	=> 'Users browsing this forum: %2$s and %1$d guest',
 --- a/phpbb/session.php
 +++ b/phpbb/session.php
-@@ -723,7 +723,7 @@
+@@ -428,6 +428,16 @@
+ 							$this->update_last_active_time();
+ 						}
+ 
++						// Members who are already logged in get a member pass, or a fresh one if theirs is missing or out of date
++						if ($this->data['is_registered'])
++						{
++							$member_pass = $this->member_pass_value($this->data['user_id'], $this->data['user_passchg']);
++							if ($request->variable($config['cookie_name'] . '_mp', '', false, \phpbb\request\request_interface::COOKIE) !== $member_pass)
++							{
++								$this->set_cookie('mp', $member_pass, $this->time_now + 31536000);
++							}
++						}
++
+ 						return true;
+ 					}
+ 				}
+@@ -723,18 +733,19 @@
  		if (!defined('IN_ERROR_HANDLER') && (!$this->session_id || !$db->sql_query($sql) || !$db->sql_affectedrows()))
  		{
  			// Limit new sessions in 1 minute period (if required)
@@ -271,6 +288,92 @@
  			{
  //				$db->sql_return_on_error(false);
  
+ 				$sql = 'SELECT COUNT(session_id) AS sessions
+ 					FROM ' . SESSIONS_TABLE . '
+-					WHERE session_time >= ' . ($this->time_now - 60);
++					WHERE session_user_id = ' . ANONYMOUS . '
++						AND session_time >= ' . ($this->time_now - 60);
+ 				$result = $db->sql_query($sql);
+ 				$row = $db->sql_fetchrow($result);
+ 				$db->sql_freeresult($result);
+ 
+-				if ((int) $row['sessions'] > (int) $config['active_sessions'])
++				if ((int) $row['sessions'] > (int) $config['active_sessions'] && !$this->member_pass_valid())
+ 				{
+ 					send_status_line(503, 'Service Unavailable');
+ 					trigger_error('BOARD_UNAVAILABLE');
+@@ -787,6 +798,12 @@
+ 
+ 			unset($cookie_expire);
+ 
++			// Member pass, lets this member past the guest session limit even after logging out
++			if ($this->data['is_registered'])
++			{
++				$this->set_cookie('mp', $this->member_pass_value($this->data['user_id'], $this->data['user_passchg']), $this->time_now + 31536000);
++			}
++
+ 			if ($this->data['user_id'] != ANONYMOUS)
+ 			{
+ 				$sql = 'SELECT COUNT(session_id) AS sessions
+@@ -1074,6 +1091,58 @@
+ 	}
+ 
+ 	/**
++	* Member pass value for a user, "user_id:signature"
++	*
++	* The member pass is a cookie that survives logout, it lets members past the guest session limit so they can still
++	* reach the login page when guests have filled it. The signature is an HMAC of the user id and the time of the last
++	* password change, keyed with a random secret stored in the config table, so it can't be forged and a password
++	* change cancels every existing pass for that user
++	*/
++	protected function member_pass_value($user_id, $user_passchg)
++	{
++		global $config;
++
++		if (empty($config['member_pass_secret']))
++		{
++			$config->set('member_pass_secret', bin2hex(random_bytes(32)));
++		}
++
++		return (int) $user_id . ':' . hash_hmac('sha256', (int) $user_id . ':' . (int) $user_passchg, $config['member_pass_secret']);
++	}
++
++	/**
++	* Is the member pass cookie sent with this request valid
++	*
++	* Valid means the signature matches, the account is active and the user isn't banned
++	*/
++	protected function member_pass_valid()
++	{
++		global $db, $config, $request;
++
++		$pass = $request->variable($config['cookie_name'] . '_mp', '', false, \phpbb\request\request_interface::COOKIE);
++		if (!preg_match('#^(\d+):[0-9a-f]{64}$#', $pass, $matches))
++		{
++			return false;
++		}
++
++		$sql = 'SELECT user_id, user_passchg
++			FROM ' . USERS_TABLE . '
++			WHERE user_id = ' . (int) $matches[1] . '
++				AND user_type IN (' . USER_NORMAL . ', ' . USER_FOUNDER . ')';
++		$result = $db->sql_query($sql);
++		$row = $db->sql_fetchrow($result);
++		$db->sql_freeresult($result);
++
++		if (!$row || !hash_equals($this->member_pass_value($row['user_id'], $row['user_passchg']), $pass))
++		{
++			return false;
++		}
++
++		// Banned users don't get past the limit
++		return !$this->check_ban((int) $row['user_id'], false, false, true);
++	}
++
++	/**
+ 	* Sets a cookie
+ 	*
+ 	* Sets a cookie of the given name with the specified data for the given length of time. If no time is specified, a session cookie will be set.
 --- a/phpbb/version_helper.php
 +++ b/phpbb/version_helper.php
 @@ -336,7 +336,7 @@
