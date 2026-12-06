@@ -279,7 +279,7 @@
  						return true;
  					}
  				}
-@@ -723,18 +733,19 @@
+@@ -723,21 +733,28 @@
  		if (!defined('IN_ERROR_HANDLER') && (!$this->session_id || !$db->sql_query($sql) || !$db->sql_affectedrows()))
  		{
  			// Limit new sessions in 1 minute period (if required)
@@ -300,9 +300,19 @@
 -				if ((int) $row['sessions'] > (int) $config['active_sessions'])
 +				if ((int) $row['sessions'] > (int) $config['active_sessions'] && !$this->member_pass_valid())
  				{
++					// Short plain text reply, the full styled error page is bigger than most real pages
  					send_status_line(503, 'Service Unavailable');
- 					trigger_error('BOARD_UNAVAILABLE');
-@@ -787,6 +798,12 @@
+-					trigger_error('BOARD_UNAVAILABLE');
++					header('Content-Type: text/plain; charset=UTF-8');
++					header('Retry-After: 300');
++					header('Cache-Control: no-store');
++					echo 'Due to the influx of our impending AI Overlords, the board is temporarily unavailable, please try again in a few minutes.';
++					garbage_collection();
++					exit_handler();
+ 				}
+ 			}
+ 		}
+@@ -787,6 +804,12 @@
  
  			unset($cookie_expire);
  
@@ -315,7 +325,7 @@
  			if ($this->data['user_id'] != ANONYMOUS)
  			{
  				$sql = 'SELECT COUNT(session_id) AS sessions
-@@ -1074,6 +1091,58 @@
+@@ -1074,6 +1097,58 @@
  	}
  
  	/**
