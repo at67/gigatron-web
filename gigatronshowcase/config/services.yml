@@ -50,5 +50,7 @@ services:
         arguments:
             - '@controller.helper'
             - '@template'
+            - '@user'
+            - '@auth'
         tags:
             - { name: event.listener }
