@@ -523,7 +523,7 @@ def disableListing():
 
 def _emit(opcode, operand):
   global _romSize, _maxRomSize
-  lineno = inspect.getframeinfo(_listing).lineno if has(_listing) else None
+  lineno = _listing.f_lineno if has(_listing) else None
   if _romSize >= _maxRomSize:
     disassembly = disassemble(opcode, operand)
     if not _sizeOnlyMode:
